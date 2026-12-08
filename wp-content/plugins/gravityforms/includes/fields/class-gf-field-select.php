@@ -10,6 +10,15 @@ class GF_Field_Select extends GF_Field {
 	public $type = 'select';
 
 	/**
+	 * Whether the field can be used in a repeater.
+	 *
+	 * @since 3.2.0
+	 *
+	 * @var bool
+	 */
+	public $repeatable = true;
+
+	/**
 	 * Indicates if this field supports state validation.
 	 *
 	 * @since 2.5.11
@@ -199,7 +208,9 @@ class GF_Field_Select extends GF_Field {
 			$ary[] = GFCommon::format_variable_value( $val, $url_encode, $esc_html, $format );
 		}
 
-		return GFCommon::implode_non_blank( ', ', $ary );
+		$separator = $url_encode ? urlencode( ', ' ) : ', ';
+
+		return GFCommon::implode_non_blank( $separator, $ary );
 	}
 
 	/**
@@ -224,14 +235,25 @@ class GF_Field_Select extends GF_Field {
 		return esc_html( $this->get_selected_choice_output( $value, rgar( $entry, 'currency' ), $use_text ) );
 	}
 
-	public function get_value_export( $entry, $input_id = '', $use_text = false, $is_csv = false ) {
-		if ( empty( $input_id ) ) {
-			$input_id = $this->id;
+	/**
+	 * Format a single Select field value for export.
+	 *
+	 * @since 3.2.0
+	 *
+	 * @param mixed      $value    The raw value for $input_id.
+	 * @param array      $entry    The entry currently being processed.
+	 * @param string|int $input_id The field or input ID.
+	 * @param bool       $use_text When processing choice based fields should the choice text be returned instead of the value.
+	 * @param bool       $is_csv   Is the value going to be used in the .csv entries export?
+	 *
+	 * @return string
+	 */
+	protected function format_value_export( $value, $entry, $input_id = '', $use_text = false, $is_csv = false ) {
+		if ( is_array( $value ) ) {
+			return '';
 		}
 
-		$value = rgar( $entry, $input_id );
-
-		return $is_csv ? $value : GFCommon::selection_display( $value, $this, rgar( $entry, 'currency' ), $use_text );
+		return $is_csv ? (string) $value : GFCommon::selection_display( $value, $this, rgar( $entry, 'currency' ), $use_text );
 	}
 
 	/**
@@ -250,6 +272,10 @@ class GF_Field_Select extends GF_Field {
 			return parent::sanitize_entry_value( $value, $form_id );
 		}
 
+		if ( rgblank( $value ) ) {
+			return '';
+		}
+
 		$sanitized = wp_strip_all_tags( $value );
 		$this->post_entry_value_sanitization( $value, $sanitized, 'wp_strip_all_tags' );
 
@@ -260,6 +286,7 @@ class GF_Field_Select extends GF_Field {
 	 * Sanitize and format the value before it is saved to the Entry Object.
 	 *
 	 * @since 3.0.0
+	 * @since 3.0.3 Updated to use $this->prepare_post_category_value_save_input().
 	 *
 	 * @param string $value          The value to be saved.
 	 * @param array  $form           The Form object currently being processed.
@@ -271,6 +298,10 @@ class GF_Field_Select extends GF_Field {
 	 * @return array|string The sanitized and formatted input value to be saved.
 	 */
 	public function get_value_save_input( $value, $form, $input_name, $entry_id, $entry, $repeater_index = '' ) {
+		if ( $this->type === 'post_category' ) {
+			return $this->prepare_post_category_value_save_input( $value );
+		}
+
 		$value = parent::get_value_save_input( $value, $form, $input_name, $entry_id, $entry, $repeater_index );
 
 		return $this->clear_blank_price_value( $value );

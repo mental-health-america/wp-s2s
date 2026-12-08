@@ -11,6 +11,15 @@ class GF_Field_Radio extends GF_Field {
 	public $type = 'radio';
 
 	/**
+	 * Whether the field can be used in a repeater.
+	 *
+	 * @since 3.2.0
+	 *
+	 * @var bool
+	 */
+	public $repeatable = true;
+
+	/**
 	 * Indicates if this field supports state validation.
 	 *
 	 * @since 2.5.11
@@ -332,6 +341,8 @@ class GF_Field_Radio extends GF_Field {
 		}
 
 		$aria_describedby = $this->add_aria_description( $checked, $choice_id ) ? $this->get_aria_describedby() : '';
+		// choice_id is post-incremented above; 1 means this is the first choice.
+		$aria_labelledby  = ( $choice_id === 1 ) ? $this->get_aria_labelledby( "label_{$id}" ) : '';
 
 		$tabindex = $this->get_tabindex();
 		$label    = sprintf( "<label for='choice_%s' id='label_%s' class='gform-field-label gform-field-label--type-inline'>%s</label>", $id, $id, $choice['text'] );
@@ -361,10 +372,10 @@ class GF_Field_Radio extends GF_Field {
 
 		$choice_markup = sprintf( "
 			<div class='gchoice gchoice_$id'>
-					<input class='gfield-choice-input' name='input_%d' type='radio' value='%s' %s id='choice_%s' onchange='gformToggleRadioOther( this )' %s $tabindex %s />
+					<input class='gfield-choice-input' name='input_%d' type='radio' value='%s' %s id='choice_%s' onchange='gformToggleRadioOther( this )' %s %s $tabindex %s />
 					%s
 			</div>",
-			$this->id, esc_attr( $field_value ), $checked, $id, $aria_describedby, $disabled_text, $label
+			$this->id, esc_attr( $field_value ), $checked, $id, $aria_describedby, $aria_labelledby, $disabled_text, $label
 		);
 
 		/**
@@ -470,7 +481,7 @@ class GF_Field_Radio extends GF_Field {
 	}
 
 	public function get_value_default() {
-		return $this->is_form_editor() ? $this->defaultValue : GFCommon::replace_variables_prepopulate( $this->defaultValue );
+		return $this->is_form_editor() ? $this->defaultValue : GFCommon::replace_variables_prepopulate( $this->defaultValue, false, false, false, false, false, 'html', false );
 	}
 
 	public function get_value_submission( $field_values, $get_from_post_global_var = true ) {
@@ -585,13 +596,16 @@ class GF_Field_Radio extends GF_Field {
 			$ary[] = GFCommon::format_variable_value( $val, $url_encode, $esc_html, $format );
 		}
 
-		return GFCommon::implode_non_blank( ', ', $ary );
+		$separator = $url_encode ? urlencode( ', ' ) : ', ';
+
+		return GFCommon::implode_non_blank( $separator, $ary );
 	}
 
 	/**
 	 * Sanitize and format the value before it is saved to the Entry Object. For radio fields with 'other' option enabled, extracts the user-entered text from the array.
 	 *
 	 * @since 3.0.0
+	 * @since 3.0.3 Updated to use $this->prepare_post_category_value_save_input().
 	 *
 	 * @param string $value          The value to be saved.
 	 * @param array  $form           The Form object currently being processed.
@@ -603,7 +617,11 @@ class GF_Field_Radio extends GF_Field {
 	 * @return array|string The sanitized and formatted input value to be saved.
 	 */
 	public function get_value_save_input( $value, $form, $input_name, $entry_id, $entry, $repeater_index = '' ) {
-		if ( $this->enableOtherChoice && $value == 'gf_other_choice' ) {
+		if ( $this->type === 'post_category' ) {
+			return $this->prepare_post_category_value_save_input( $value );
+		}
+
+		if ( $this->enableOtherChoice && $value === 'gf_other_choice' ) {
 			$value = $this->get_other_choice_value_from_post( $repeater_index );
 		}
 
@@ -666,14 +684,25 @@ class GF_Field_Radio extends GF_Field {
 		return true;
 	}
 
-	public function get_value_export( $entry, $input_id = '', $use_text = false, $is_csv = false ) {
-		if ( empty( $input_id ) ) {
-			$input_id = $this->id;
+	/**
+	 * Format a single Radio field value for export.
+	 *
+	 * @since 3.2.0
+	 *
+	 * @param mixed      $value    The raw value for $input_id.
+	 * @param array      $entry    The entry currently being processed.
+	 * @param string|int $input_id The field or input ID.
+	 * @param bool       $use_text When processing choice based fields should the choice text be returned instead of the value.
+	 * @param bool       $is_csv   Is the value going to be used in the .csv entries export?
+	 *
+	 * @return string
+	 */
+	protected function format_value_export( $value, $entry, $input_id = '', $use_text = false, $is_csv = false ) {
+		if ( is_array( $value ) ) {
+			return '';
 		}
 
-		$value = rgar( $entry, $input_id );
-
-		return $is_csv ? $value : GFCommon::selection_display( $value, $this, rgar( $entry, 'currency' ), $use_text );
+		return $is_csv ? (string) $value : GFCommon::selection_display( $value, $this, rgar( $entry, 'currency' ), $use_text );
 	}
 
 	/**
@@ -686,22 +715,13 @@ class GF_Field_Radio extends GF_Field {
 	 */
 	public function sanitize_entry_value( $value, $form_id ) {
 
-		if ( is_array( $value ) ) {
+		if ( is_array( $value ) || rgblank( $value ) ) {
 			return '';
 		}
 
 		$allowable_tags = $this->get_allowable_tags( $form_id );
-
-		if ( $allowable_tags !== true ) {
-			$value = strip_tags( $value, $allowable_tags );
-		}
-
 		$original_value = $value;
-
-		$allowed_protocols = wp_allowed_protocols();
-		$value             = wp_kses_no_null( $value, array( 'slash_zero' => 'keep' ) );
-		$value             = wp_kses_hook( $value, 'post', $allowed_protocols );
-		$value             = wp_kses_split( $value, 'post', $allowed_protocols );
+		$value          = wp_kses( $value, $this->get_entry_allowed_html( $allowable_tags ) );
 
 		$this->post_entry_value_sanitization( $original_value, $value, 'wp_kses' );
 
@@ -732,6 +752,31 @@ class GF_Field_Radio extends GF_Field {
 	 */
 	public function get_entry_inputs() {
 		return null;
+	}
+
+	/**
+	 * Determines if the specified $value is considered empty for a radio button field. Handles fields in a repeater and the Multiple Choice and Image Choice field types.
+	 *
+	 * @since 3.2.0
+	 *
+	 * @param mixed $value The field value.
+	 *
+	 * @return bool Returns true if $value is "empty". Returns false otherwise.
+	 */
+	public function is_value_empty( $value ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $input ) {
+				$input     = GFCommon::trim_deep( $input );
+				$sanitized = $this->sanitize_entry_value( (string) $input, $this->formId );
+				if ( GFCommon::safe_strlen( trim( $sanitized ) ) <= 0 ) {
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		return empty( $value );
 	}
 
 }

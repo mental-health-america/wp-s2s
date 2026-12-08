@@ -10,6 +10,15 @@ class GF_Field_SingleProduct extends GF_Field {
 	public $type = 'singleproduct';
 
 	/**
+	 * Whether the field can be used in a repeater.
+	 *
+	 * @since 3.2.0
+	 *
+	 * @var bool
+	 */
+	public $repeatable = true;
+
+	/**
 	 * Indicates if this field supports state validation.
 	 *
 	 * @since 2.5.11
@@ -65,7 +74,7 @@ class GF_Field_SingleProduct extends GF_Field {
 		$value = array();
 		if ( is_array( $this->inputs ) ) {
 			foreach ( $this->inputs as $index => $input ) {
-				$input_value = $this->is_form_editor() ? rgar( $input, 'defaultValue' ) : GFCommon::replace_variables_prepopulate( rgar( $input, 'defaultValue' ) );
+				$input_value = $this->is_form_editor() ? rgar( $input, 'defaultValue' ) : GFCommon::replace_variables_prepopulate( rgar( $input, 'defaultValue' ), false, false, false, false, false, 'html', false );
 				if ( rgblank( $input_value ) && $input['id'] == "{$this->id}.2" ) {
 					$input_value = $this->basePrice;
 				}
