@@ -11,7 +11,7 @@
 // Enqueing Scripts
 add_action('init', 'mhaActivityScripts');
 function mhaActivityScripts() {
-	wp_enqueue_script('process_mhaActivity', plugin_dir_url( __FILE__ ).'mha_activity.js', 'jquery', time(), true);
+	wp_enqueue_script('process_mhaActivity', plugin_dir_url( __FILE__ ).'mha_activity.js', 'jquery', filemtime( __DIR__ . '/mha_activity.js' ), true);
 	wp_localize_script('process_mhaActivity', 'do_mhaActivity', array( 'ajaxurl' => admin_url( 'admin-ajax.php' ) ) );
 }
 
@@ -867,8 +867,9 @@ function abandonThought(){
 		endwhile;
 		
 
-		// Set a redirect to start from scratch
-		$result['page_redirect'] = add_query_arg('cb', time() + $post_id, get_the_permalink($page));
+		// Plain permalink. The page is the same for every visitor and loads this visitor's
+		// state with getThoughtActivityState, so no cache-busting parameter is needed.
+		$result['page_redirect'] = get_permalink($page);
 
     } else {
 
@@ -881,6 +882,142 @@ function abandonThought(){
 }
 add_action("wp_ajax_nopriv_abandonThought", "abandonThought");
 add_action("wp_ajax_abandonThought", "abandonThought");
+
+/**
+ * Visitor-specific state for a thought activity page.
+ *
+ * The activity page HTML is identical for every visitor so it can be page-cached. Everything
+ * that used to be rendered per visitor (unfinished draft, answers, current step, nonces and the
+ * started time) is returned here instead. This is a POST request, so it is never cached.
+ */
+function getThoughtActivityState(){
+
+	// Never let a proxy or the browser keep this response
+	nocache_headers();
+
+	$data = array();
+	if ( isset( $_POST['data'] ) ) {
+		parse_str( wp_unslash( $_POST['data'] ), $data );
+	}
+	$activity_id = isset( $data['page'] ) ? absint( $data['page'] ) : 0;
+
+	if ( ! $activity_id || 'thought_activity' !== get_post_type( $activity_id ) ) {
+		wp_send_json( array( 'error' => 'Error' ) );
+	}
+
+	$uid = get_current_user_id();
+	if ( ! $uid ) {
+		$uid = 4; // Default "Anonymous" User
+	}
+
+	$state = array(
+		'nonce_submit'  => wp_create_nonce( 'thoughtSubmission' ),
+		'nonce_abandon' => wp_create_nonce( 'abandonThought' ),
+		'started'       => date( 'Y-m-d H:i:s' ),
+		'pid'           => '',
+		'admin_seed'    => '',
+		'user_seed'     => '',
+		'thought_0'     => '',
+		'answers'       => new stdClass(),
+		'last_path'     => '',
+		'last_question' => '',
+		'show_others'   => true,
+		'others'        => array(
+			'activity_id' => $activity_id,
+			'index'       => 0,
+			'path'        => '',
+			'admin_seed'  => '',
+			'user_seed'   => '',
+		),
+	);
+
+	// Most recent incomplete thought for this visitor
+	$drafts = get_posts( array(
+		'post_type'        => 'thought',
+		'author'           => $uid,
+		'orderby'          => 'date',
+		'order'            => 'DESC',
+		'post_status'      => 'draft',
+		'posts_per_page'   => 1,
+		'fields'           => 'ids',
+		'suppress_filters' => true,
+		'meta_query'       => array(
+			'relation' => 'AND',
+			array(
+				'key'   => 'ipiden',
+				'value' => get_ipiden(),
+			),
+			array(
+				'key'   => 'abandoned',
+				'value' => '',
+			),
+		),
+	) );
+
+	if ( $drafts ) {
+		$unfinished_thought = (int) $drafts[0];
+		$responses          = get_field( 'responses', $unfinished_thought );
+
+		if ( is_array( $responses ) && $responses ) {
+			$last_response = array_key_last( $responses );
+			$last_path     = isset( $responses[ $last_response ]['path'] ) ? $responses[ $last_response ]['path'] : '';
+			$last_question = isset( $responses[ $last_response ]['question'] ) ? $responses[ $last_response ]['question'] : '';
+			$admin_seed    = isset( $responses[0]['admin_pre_seeded_thought'] ) ? $responses[0]['admin_pre_seeded_thought'] : '';
+			$user_seed     = isset( $responses[0]['user_pre_seeded_thought'] ) ? $responses[0]['user_pre_seeded_thought'] : '';
+			$has_path      = ( '' !== $last_path && null !== $last_path && false !== $last_path && 0 !== (int) $last_path );
+
+			// First answer: what they typed, otherwise the seeded thought
+			$thought_0 = '';
+			if ( isset( $responses[0]['response'] ) && '' != $responses[0]['response'] ) {
+				$thought_0 = $responses[0]['response'];
+			} elseif ( is_numeric( $admin_seed ) ) {
+				$seeds = get_field( 'pre_generated_responses', $activity_id );
+				if ( is_array( $seeds ) && isset( $seeds[ $admin_seed ]['response'] ) ) {
+					$thought_0 = $seeds[ $admin_seed ]['response'];
+				}
+			} elseif ( is_numeric( $user_seed ) ) {
+				$seeded = get_field( 'responses', $user_seed );
+				if ( is_array( $seeded ) && isset( $seeded[0]['response'] ) ) {
+					$thought_0 = $seeded[0]['response'];
+				}
+			}
+
+			// Follow-up answers keyed "path_row"
+			$answers = array();
+			foreach ( $responses as $row => $answer ) {
+				if ( (int) $row > 0 && isset( $answer['response'], $answer['path'] ) && '' !== $answer['path'] ) {
+					$answers[ (int) $answer['path'] . '_' . (int) $row ] = $answer['response'];
+				}
+			}
+
+			// Arguments for the "What Others Are Saying" list, same as the old template used
+			$others_index = $last_response;
+			if ( $last_response > 0 ) {
+				$others_index = $last_response + 1;
+			}
+
+			$state['pid']           = $unfinished_thought;
+			$state['admin_seed']    = $admin_seed;
+			$state['user_seed']     = $user_seed;
+			$state['thought_0']     = $thought_0;
+			$state['answers']       = $answers ? $answers : new stdClass();
+			$state['last_path']     = $has_path ? (int) $last_path : '';
+			$state['last_question'] = ( '' === $last_question || null === $last_question ) ? '' : (int) $last_question;
+			$state['show_others']   = $has_path; // Hidden while choosing a path
+			$state['others']        = array(
+				'activity_id' => $activity_id,
+				'index'       => $others_index,
+				'path'        => $has_path ? (int) $last_path : '',
+				'admin_seed'  => $admin_seed,
+				'user_seed'   => $user_seed,
+			);
+		}
+	}
+
+	wp_send_json( $state );
+}
+add_action("wp_ajax_nopriv_getThoughtActivityState", "getThoughtActivityState");
+add_action("wp_ajax_getThoughtActivityState", "getThoughtActivityState");
 
 
 

@@ -21,12 +21,35 @@ jQuery(function ($) {
 	}
 	sortThoughts();
 
-	if($('.cache-bust a').length){
-		$('.cache-bust a').each(function(){
-			var time = new Date().getTime();
-			$(this).attr('href', function() {
-				return this.href + '?cb='+time;
-			});
+	/**
+	 * Load the list of other people's thoughts. It holds per-visitor data (liked state and
+	 * nonces) so it is requested after page load instead of being part of the cached page.
+	 */
+	function loadOthers( others ){
+		if(!$('#thoughts-submitted').length || !others){
+			return;
+		}
+		var args = $.param({
+			activity_id: others.activity_id,
+			index: others.index,
+			path: others.path,
+			admin_seed: others.admin_seed,
+			user_seed: others.user_seed
+		});
+		$.ajax({
+			type: "POST",
+			url: do_mhaActivity.ajaxurl,
+			data: {
+				action: 'getThoughtsSubmitted',
+				data: args
+			},
+			success: function( results ){
+				$('#thoughts-submitted').html(results);
+				sortThoughts();
+			},
+			error: function(xhr, ajaxOptions, thrownError){
+				console.error(xhr,thrownError);
+			}
 		});
 	}
 
@@ -521,43 +544,122 @@ jQuery(function ($) {
 		});
 		
 		/**
-		 * Continue a thought upon returning
+		 * Continue a thought upon returning: rebuild the "what you said before" box
 		 */
+		function restoreThoughtHistory(){
 
-		 // User stopped at a question
-		if($('.question-item.continue').length){
-	
-			var path = $('.question-item.continue').parent('ol').attr('data-path'),
-				ref = $('.question-item.continue').attr('data-reference'),
-				ref_2 = $('.question-item.continue').attr('data-additional-reference'),
-				refText0 = $('textarea[name="thought_0"]').val(),
-				refText1 = $('textarea[data-path="'+path+'"][data-question="'+(ref)+'"]').val(), // 0 based index adjustment
-				refText2 = $('ol[data-path="'+path+'"] li[data-question="'+(ref_2)+'"] textarea').val(); // 0 based index adjustment				
+			 // User stopped at a question
+			if($('.question-item.continue').length){
+		
+				var path = $('.question-item.continue').parent('ol').attr('data-path'),
+					ref = $('.question-item.continue').attr('data-reference'),
+					ref_2 = $('.question-item.continue').attr('data-additional-reference'),
+					refText0 = $('textarea[name="thought_0"]').val(),
+					refText1 = $('textarea[data-path="'+path+'"][data-question="'+(ref)+'"]').val(), // 0 based index adjustment
+					refText2 = $('ol[data-path="'+path+'"] li[data-question="'+(ref_2)+'"] textarea').val(); // 0 based index adjustment				
+					
+				var thoughtHistory = '<p class="thought-label"><em class="medium small">What you said before:</em></p>';
+				if(ref == 0){
+					thoughtHistory += '<p>'+$('<div>').text(refText0).html()+'</p>'; // Initial thought
+				} else if(refText1){	
+					thoughtHistory += '<p>'+$('<div>').text(refText1).html()+'</p>'; // Referred thought
+				}
+
+				if(refText2){	
+					thoughtHistory += '<p>'+$('<div>').text(refText2).html()+'</p>'; // Additional referred thought	
+				}	
 				
-			var thoughtHistory = '<p class="thought-label"><em class="medium small">What you said before:</em></p>';
-			if(ref == 0){
-				thoughtHistory += '<p>'+refText0+'</p>'; // Initial thought
-			} else if(refText1){	
-				thoughtHistory += '<p>'+refText1+'</p>'; // Referred thought
+				$('#thought-history .inner').html(thoughtHistory.replace(/\\/g, "")).slideDown();	
 			}
 
-			if(refText2){	
-				thoughtHistory += '<p>'+refText2+'</p>'; // Additional referred thought	
-			}	
-			
-			$('#thought-history .inner').html(thoughtHistory.replace(/\\/g, "")).slideDown();	
+			// User has yet to choose a path
+			if($('.further-actions.continue').length){
+				
+				// Show initial thought and the thought history for path selection
+				var refText0 = $('textarea[name="thought_0"]').val();
+				var thoughtHistory = '<p class="thought-label"><em class="medium small">What you said before:</em></p><p>'+$('<div>').text(refText0).html()+'</p>'; // Initial thought
+				$('#thought-history .inner').html(thoughtHistory).slideDown();
+
+			}
 		}
 
-		// User has yet to choose a path
-		if($('.further-actions.continue').length){
-			
-			// Show initial thought and the thought history for path selection
-			var refText0 = $('textarea[name="thought_0"]').val();
-			var thoughtHistory = '<p class="thought-label"><em class="medium small">What you said before:</em></p><p>'+refText0+'</p>'; // Initial thought
-			$('#thought-history .inner').html(thoughtHistory).slideDown();
+		/**
+		 * Apply this visitor's saved state to the shared page
+		 */
+		function applyActivityState( state ){
 
+			if(!state || state.error){
+				return;
+			}
+
+			// Per visit values
+			$('input[name="nonce"]').val(state.nonce_submit);
+			$('input[name="started"]').val(state.started);
+			$('#start-over').attr('data-nonce', state.nonce_abandon);
+
+			if(state.pid){
+
+				// Unfinished thought: restore it
+				$('input[name="pid"]').val(state.pid);
+				$('input[name="admin_seed"]').val(state.admin_seed);
+				$('input[name="user_seed"]').val(state.user_seed);
+				$('textarea[name="thought_0"]').val(state.thought_0);
+				$.each(state.answers, function(key, text){
+					var parts = key.split('_');
+					$('textarea[name="thought_'+parts[0]+'_'+parts[1]+'"]').val(text);
+				});
+
+				// Hide the introduction and first question
+				$('article.thought_activity, .activity-response, .form-item.pre-seed').hide();
+				$('#start-over-container').show();
+
+				if(state.last_path){
+					var $path = $('ol[data-path="'+state.last_path+'"]');
+					$path.show().addClass('active');
+					$path.find('li[data-question="'+(parseInt(state.last_question) + 1)+'"]').show().addClass('continue active');
+				} else {
+					$('.further-actions').addClass('continue').show();
+				}
+
+				restoreThoughtHistory();
+			}
+
+			// Other thoughts
+			if(state.show_others){
+				loadOthers(state.others);
+			} else {
+				$('#other-responses').hide();
+			}
 		}
 
+		// Submit stays off until this visit's security token has loaded
+		$('.submit-initial-thought, .submit-path').prop('disabled', true);
+
+		$.ajax({
+			type: "POST",
+			url: do_mhaActivity.ajaxurl,
+			data: {
+				action: 'getThoughtActivityState',
+				data: 'page=' + encodeURIComponent($('input[name="page"]').val())
+			},
+			success: function( state ){
+				applyActivityState(state);
+				$('.submit-initial-thought, .submit-path').prop('disabled', false);
+			},
+			error: function(xhr, ajaxOptions, thrownError){
+				console.error(xhr,thrownError);
+				$('.submit-initial-thought, .submit-path').prop('disabled', false);
+				loadOthers({ activity_id: $('input[name="page"]').val(), index: 0, path: '', admin_seed: '', user_seed: '' });
+			}
+		});
+
+		/**
+		 * Start a new thought after finishing one. Same URL, fresh state.
+		 */
+		$('#start-new-thought').on('click', function(event){
+			event.preventDefault();
+			window.location.reload();
+		});
 
 		/**
 		 * Abandon a thought and start fresh
@@ -585,8 +687,8 @@ jQuery(function ($) {
 				},
 				success: function( results ) {
 
-					var resp = JSON.parse(results);
-					window.location.href = resp.page_redirect;
+					// The page is the same for every visitor, so a reload shows a fresh start
+					window.location.reload();
 
 				},
 				error: function(xhr, ajaxOptions, thrownError){					
