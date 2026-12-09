@@ -1132,3 +1132,12 @@ form.hide-previous {
         }
     }
 }
+
+// WP makes the admin bar position:absolute below 600px so it scrolls away.
+// Keep it fixed so it stays visible (and the 46px offset above stays correct).
+// WP already reserves the space with html { margin-top: 46px }, so no gap appears.
+@media only screen and (max-width: 600px) {
+    #wpadminbar {
+        position: fixed;
+    }
+}
