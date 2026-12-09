@@ -14,7 +14,7 @@ function mhaAbTestingExportScripts($hook) {
         return;
     }
     
-    if(current_user_can('edit_posts')){
+    if(current_user_can('mha_data_exports')){
         wp_enqueue_script( 'process_abTestingExport', plugin_dir_url(__DIR__) . 'js/ab_testing.js', array('jquery'), time(), true );
         wp_localize_script('process_abTestingExport', 'do_mhaAbTestingExport', array( 'ajaxurl' => admin_url( 'admin-ajax.php' ) ) );
     }

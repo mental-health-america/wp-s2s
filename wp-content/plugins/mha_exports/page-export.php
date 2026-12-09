@@ -24,7 +24,7 @@ function mhaThoughtScripts($hook) {
         return;
     }
     
-    if(current_user_can('edit_posts')){
+    if(current_user_can('mha_data_exports')){
         wp_enqueue_style( 'mha_bootstrap_css', '/wp-content/themes/mha_s2s/assets/bootstrap/css/bootstrap.css', array(), '4.3.1.20220722' );
         wp_enqueue_script( 'mha_bootstrap_js', '/wp-content/themes/mha_s2s/assets/bootstrap/js/bootstrap.bundle.min.js', array('jquery'), '4.3.1', true );
 

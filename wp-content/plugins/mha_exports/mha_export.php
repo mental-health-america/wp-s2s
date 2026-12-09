@@ -8,12 +8,53 @@
  * Description: A custom MHA tool for exporting data.
  */
 
+/**
+ * Custom capability + role for people who only need Data Exports and Gravity Forms
+ * Import/Export (entries). The role is otherwise equivalent to a Subscriber.
+ * Administrators also receive the capability so they keep access.
+ */
+function mha_exports_register_role() {
+	$version = '1';
+	if ( get_option( 'mha_exports_role_version' ) === $version ) {
+		return;
+	}
+
+	remove_role( 'data_exporter' );
+	add_role( 'data_exporter', 'Data Exporter', array(
+		'read'                       => true,
+		'mha_data_exports'           => true,
+		'gravityforms_export_entries' => true,
+	) );
+
+	$admin = get_role( 'administrator' );
+	if ( $admin ) {
+		$admin->add_cap( 'mha_data_exports' );
+	}
+
+	update_option( 'mha_exports_role_version', $version );
+}
+add_action( 'init', 'mha_exports_register_role' );
+
+/**
+ * Hide the custom dashboard widgets from the Data Exporter role.
+ * Runs late so the widgets are already registered.
+ */
+add_action( 'wp_dashboard_setup', function () {
+	$user = wp_get_current_user();
+	if ( ! in_array( 'data_exporter', (array) $user->roles, true ) ) {
+		return;
+	}
+	remove_meta_box( 'custom_help_widget', 'dashboard', 'normal' );          // Recent Article Drafts
+	remove_meta_box( 'custom_flags_widget', 'dashboard', 'normal' );         // Recent Flagged Thoughts
+	remove_meta_box( 'custom_pending_posts_widget', 'dashboard', 'normal' ); // Pending Partner & CTA Posts
+}, 999 );
+
 add_action( 'admin_menu', 'export_menu' );
 function export_menu() {
 	add_menu_page(
 		'Data Exports', 
 		'Data Exports', 
-		'manage_options', 
+		'mha_data_exports', 
 		'mhathoughtexport', 
 		'mhathoughtexport', 
 		'dashicons-list-view', 
@@ -47,6 +88,11 @@ use GFExcel\Renderer\PHPExcelMultisheetRenderer;
 
 add_action('request', function ($query_vars) {
 
+    // The GravityExport plugin provides these classes; bail if it isn't active.
+    if (!class_exists('GFExcel\GFExcel') || !class_exists('GFCommon')) {
+        return $query_vars;
+    }
+
     // only respond to a plugin call
     if (!array_key_exists(GFExcel::KEY_ACTION, $query_vars) ||
         !array_key_exists(GFExcel::KEY_HASH, $query_vars) ||
@@ -56,7 +102,7 @@ add_action('request', function ($query_vars) {
 
     // Set the URL for our custom export
     $secret = 'all_screen_export';
-    if ($query_vars[GFExcel::KEY_HASH] !== $secret || !GFCommon::current_user_can_any('gravityforms_create_form')) {
+    if ($query_vars[GFExcel::KEY_HASH] !== $secret || !GFCommon::current_user_can_any(array('gravityforms_create_form', 'mha_data_exports'))) {
         return $query_vars;
     }
     
@@ -98,9 +144,9 @@ add_action('request', function ($query_vars) {
  *
  * Sends an error and exits when the request is not permitted.
  */
-function mha_exports_verify_ajax_request( $nonce_action = null ) {
+function mha_exports_verify_ajax_request( $nonce_action = null, $capability = 'mha_data_exports' ) {
 
-	if ( ! current_user_can( 'manage_options' ) ) {
+	if ( ! current_user_can( $capability ) ) {
 		status_header( 403 );
 		echo json_encode( array( 'error' => 'You do not have permission to run this export.' ) );
 		exit();
