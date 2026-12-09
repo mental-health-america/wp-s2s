@@ -59,22 +59,24 @@ function mha_sso_set_state_cookie( $value, $expires ) {
 }
 
 /**
- * JSON state payload for OAuth: a one-time value that is checked on the way back, plus the
- * optional same-site redirect_to.
+ * OAuth state: a one-time value that is checked on the way back. The optional same-site
+ * redirect_to is saved in a transient keyed by that value.
  *
  * @param string|null $redirect_query Raw redirect_to from the app.
  * @param string      $state_nonce    One-time value also stored in the state cookie.
- * @return string JSON.
+ * @return string
  */
 function mha_sso_google_build_state_payload( $redirect_query, $state_nonce ) {
-	$state_vars = array( 'n' => $state_nonce );
+	// The state is only the plain alphanumeric nonce. A JSON state was being stripped of its
+	// braces and quotes somewhere between Google and PHP, so it could not be read back.
+	// The optional redirect is kept server-side, keyed by the nonce.
 	if ( $redirect_query ) {
 		$safe = wp_validate_redirect( $redirect_query, false );
 		if ( $safe ) {
-			$state_vars['redirect_to'] = $safe;
+			set_transient( 'mha_sso_redirect_' . $state_nonce, $safe, 10 * MINUTE_IN_SECONDS );
 		}
 	}
-	return wp_json_encode( $state_vars );
+	return $state_nonce;
 }
 
 /**
@@ -141,7 +143,10 @@ add_action( 'init', 'mha_sso_maybe_start_oauth', 1 );
 /**
  * Generic failure message shown for any problem during sign-in.
  */
-function mha_sso_login_problem_message() {
+function mha_sso_login_problem_message( $reason = '' ) {
+	if ( $reason ) {
+		error_log( 'mha_sso login failed: ' . $reason ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+	}
 	echo 'There was a problem with logging you in, please try again or if the issue persists please <a href="https://mhanational.org/get-involved/contact-us?ref=screening" target="_blank" rel="noopener">contact us</a>.';
 }
 
@@ -155,19 +160,15 @@ function mha_sso_google_handle_oauth_callback( $redirect_query = null ) {
 	// The state must come back exactly as this browser sent it out. Without this check anyone
 	// could hand a victim a link carrying the attacker's authorization code and sign the victim
 	// in to the attacker's account (login CSRF).
-	$url_state    = get_query_var( 'state' );
-	$state_nonce  = '';
-	$state_object = $url_state ? json_decode( stripslashes( $url_state ) ) : null;
-	if ( is_object( $state_object ) && isset( $state_object->n ) && is_string( $state_object->n ) ) {
-		$state_nonce = $state_object->n;
-	}
+	$url_state   = get_query_var( 'state' );
+	$state_nonce = is_string( $url_state ) ? preg_replace( '/[^A-Za-z0-9]/', '', $url_state ) : '';
 	$cookie_nonce = isset( $_COOKIE[ MHA_SSO_STATE_COOKIE ] ) ? sanitize_text_field( wp_unslash( $_COOKIE[ MHA_SSO_STATE_COOKIE ] ) ) : '';
 
 	// One use only.
 	mha_sso_set_state_cookie( '', time() - HOUR_IN_SECONDS );
 
 	if ( '' === $state_nonce || '' === $cookie_nonce || ! hash_equals( $cookie_nonce, $state_nonce ) ) {
-		mha_sso_login_problem_message();
+		mha_sso_login_problem_message( 'state check (state nonce ' . ( '' === $state_nonce ? 'missing' : 'present' ) . ', cookie ' . ( '' === $cookie_nonce ? 'missing' : 'present' ) . ')' );
 		return;
 	}
 
@@ -186,20 +187,22 @@ function mha_sso_google_handle_oauth_callback( $redirect_query = null ) {
 	$client->addScope( 'profile' );
 	$client->setPrompt( 'select_account' );
 
-	if ( $url_state ) {
-		$client->setState( stripslashes( $url_state ) );
+	if ( $state_nonce ) {
+		$client->setState( $state_nonce );
 	}
 
 	$redirect_url = home_url( '/my-account/' );
-	if ( is_object( $state_object ) && isset( $state_object->redirect_to ) && is_string( $state_object->redirect_to ) ) {
-		$redirect_url = wp_validate_redirect( $state_object->redirect_to, $redirect_url );
+	$saved_redirect = get_transient( 'mha_sso_redirect_' . $state_nonce );
+	delete_transient( 'mha_sso_redirect_' . $state_nonce );
+	if ( is_string( $saved_redirect ) && $saved_redirect ) {
+		$redirect_url = wp_validate_redirect( $saved_redirect, $redirect_url );
 	}
 
 	$code  = isset( $_GET['code'] ) ? sanitize_text_field( wp_unslash( $_GET['code'] ) ) : '';
 	$token = $code ? $client->fetchAccessTokenWithAuthCode( $code ) : array( 'error' => 'missing_code' );
 
 	if ( isset( $token['error'] ) ) {
-		mha_sso_login_problem_message();
+		mha_sso_login_problem_message( 'token exchange: ' . $token['error'] . ' ' . ( isset( $token['error_description'] ) ? wp_strip_all_tags( $token['error_description'] ) : '' ) );
 		return;
 	}
 
@@ -214,7 +217,7 @@ function mha_sso_google_handle_oauth_callback( $redirect_query = null ) {
 	// Only trust an email address Google has verified. Without that, whoever controls an
 	// unverified address could sign in to the existing account that uses it.
 	if ( ! $email || empty( $google_account_info->verifiedEmail ) ) {
-		mha_sso_login_problem_message();
+		mha_sso_login_problem_message( 'email missing or not verified by Google' );
 		return;
 	}
 
@@ -227,7 +230,7 @@ function mha_sso_google_handle_oauth_callback( $redirect_query = null ) {
 		// Return false from this filter to allow administrators to use Google sign-in.
 		$existing_user = get_userdata( $exists );
 		if ( $existing_user && user_can( $existing_user, 'manage_options' ) && apply_filters( 'mha_sso_block_administrators', true, $existing_user ) ) {
-			mha_sso_login_problem_message();
+			mha_sso_login_problem_message( 'administrator accounts are blocked from Google sign-in' );
 			return;
 		}
 	} else {
@@ -235,7 +238,7 @@ function mha_sso_google_handle_oauth_callback( $redirect_query = null ) {
 	}
 
 	if ( is_wp_error( $user_id ) ) {
-		mha_sso_login_problem_message();
+		mha_sso_login_problem_message( 'user lookup/creation: ' . $user_id->get_error_message() );
 		return;
 	}
 
