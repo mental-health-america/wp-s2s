@@ -19,6 +19,15 @@
 	@include noto(400);
 }
 
+// Noto Serif
+@mixin noto-serif($weight:'500'){  
+	font-family: 'Noto Serif', Arial, Helvetica, sans-serif;
+	font-weight: $weight; // 500
+}
+.noto-serif {
+	@include noto-serif(500);
+}
+
 /**
  * General Font Helpers
  */

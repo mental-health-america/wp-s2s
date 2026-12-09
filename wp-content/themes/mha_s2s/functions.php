@@ -153,7 +153,8 @@ add_editor_style(
 	array( 
 		'assets/css/editor.css', // Site specific styles		
 		'https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,600;1,700&display=swap',
-		'https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap'
+		'https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap',
+		'https://fonts.googleapis.com/css2?family=Noto+Serif:wght@500&display=swap'
 	) 
 );
 
@@ -174,7 +175,7 @@ function mha_s2s_scripts() {
 	// Load our main styles
 	wp_enqueue_style( 'mha_s2s-style', get_stylesheet_uri() );
     wp_enqueue_style( 'mha_s2s-bootstrap-grid-css', get_template_directory_uri() . '/assets/bootstrap/css/bootstrap-grid.min.css', array(), '4.3.1.20220722' ); // Bootstrap grid only
-	wp_enqueue_style( 'mha_s2s-main-style', get_template_directory_uri() . '/assets/css/main.css', array(), 'v20261119' );
+	wp_enqueue_style( 'mha_s2s-main-style', get_template_directory_uri() . '/assets/css/main.css', array(), 'v2612' );
 	//wp_enqueue_style( 'mha_s2s-main-style', get_template_directory_uri() . '/assets/css/main.css', array(), time() );
     
 	// Add print CSS.
@@ -1403,7 +1404,7 @@ add_action( 'pre_get_posts', 'archive_meta_query', 1 );
  */
 add_action('after_setup_theme', 'remove_admin_bar');
 function remove_admin_bar() {
-	if (!current_user_can('edit_posts') && !is_admin()) {
+	if (!current_user_can('edit_posts') && !current_user_can('mha_data_exports') && !is_admin()) {
 		show_admin_bar(false);
 	}
 }
@@ -1933,3 +1934,46 @@ function mha_partner_banner($referer = null) {
 
 }
 
+
+/**
+ * Custom Login Page Styles
+ */
+function mha_login_styles() {
+    // MHA fonts (same as front end: Montserrat, Noto Sans, Noto Serif)
+    wp_enqueue_style(
+        'mha-login-fonts',
+        'https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,600;1,700&family=Noto+Sans:ital,wght@0,400;0,700;1,400;1,700&family=Noto+Serif:wght@500&display=swap',
+        [],
+        null
+    );
+
+    wp_enqueue_style(
+        'mha-login',
+        get_stylesheet_directory_uri() . '/assets/css/login.css',
+        [ 'mha-login-fonts' ],
+        filemtime( get_stylesheet_directory() . '/assets/css/login.css' )
+    );
+}
+add_action( 'login_enqueue_scripts', 'mha_login_styles' );
+
+// Custom Logo
+function mha_login_logo() {
+    $logo = get_field( 'header_logo', 'options' );
+    $url  = $logo ? $logo['url'] : get_template_directory_uri() . '/assets/images/mha-logo-color.png';
+    ?>
+    <style>
+        .login h1 a {
+            background-image: url('<?php echo esc_url( $url ); ?>') !important;
+            background-size: contain;
+            background-position: center;
+            background-repeat: no-repeat;
+            width: 100%;
+            max-width: 280px;
+            height: 90px;
+        }
+    </style>
+    <?php
+}
+add_action( 'login_enqueue_scripts', 'mha_login_logo' );
+add_filter( 'login_headerurl', fn() => home_url() );
+add_filter( 'login_headertext', fn() => get_bloginfo( 'name' ) );
