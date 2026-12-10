@@ -1138,6 +1138,6 @@ form.hide-previous {
 // WP already reserves the space with html { margin-top: 46px }, so no gap appears.
 @media only screen and (max-width: 600px) {
     #wpadminbar {
-        position: fixed;
+        position: fixed !important;
     }
 }

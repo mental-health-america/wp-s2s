@@ -261,6 +261,9 @@
         &[aria-expanded="true"] {
             border-radius: 20px 0px 0 0;
         }
+        @media only screen and (max-width: 480px){
+            padding: 0 10px;
+        }
     }
 
     .dropdown-menu {
