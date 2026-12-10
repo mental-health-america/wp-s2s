@@ -440,11 +440,11 @@ function mha_dpp_render_dashboard_widget() {
     }
 
     $timezone = wp_timezone();
-    $start = ( new DateTimeImmutable( 'today', $timezone ) )->modify( '-29 days' );
+    $start = ( new DateTimeImmutable( 'today', $timezone ) )->modify( '-6 days' );
     $counts = array();
     $labels = array();
     $form_ids_by_day = array();
-    for ( $i = 0; $i < 30; $i++ ) {
+    for ( $i = 0; $i < 7; $i++ ) {
         $day = $start->modify( '+' . $i . ' days' );
         $key = $day->format( 'Y-m-d' );
         $counts[ $key ] = 0;
@@ -496,7 +496,7 @@ function mha_dpp_render_dashboard_widget() {
     }
 
     $total = array_sum( $counts );
-    echo '<p>Digital Pathways submission errors over the last 30 days (' . count( $form_ids ) . ' forms): <strong>' . (int) $total . '</strong></p>';
+    echo '<p>Digital Pathways submission errors over the last 7 days (' . count( $form_ids ) . ' forms): <strong>' . (int) $total . '</strong></p>';
     echo '<table class="widefat striped"><thead><tr><th>Day</th><th>Errors</th></tr></thead><tbody>';
     foreach ( array_reverse( $counts, true ) as $day => $count ) {
         $highlight = $count > 0 ? ' style="background:#fff3a3;"' : '';
