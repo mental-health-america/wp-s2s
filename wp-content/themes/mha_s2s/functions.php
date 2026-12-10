@@ -1044,24 +1044,36 @@ function mha_early_submit_beside_next( $button, $form ) {
  * updates and reading the argument on load, for everything except Screen Collection forms, which keep
  * the default behavior. Collection forms are the ones on a screen-collection page or using the
  * `full-pager-links` form class (the class also covers AJAX re-renders where is_singular() is false).
- * Any other form can opt in by adding the `keep-query-parameter` CSS class in Form Settings.
+ * Any other form can opt in by adding the `use-query-parameter` CSS class in Form Settings
+ * (`keep-query-parameter` still works). Add `hide-query-parameter` to force it off, which overrides
+ * everything else, including collection pages and `full-pager-links`.
  *
  * @param bool  $disabled Whether the page query argument is disabled.
  * @param array $form     The current form.
  * @return bool
  */
 add_filter( 'gform_disable_page_query_arg', function ( $disabled, $form ) {
+	$classes = array();
+	if ( ! empty( $form['cssClass'] ) ) {
+		$classes = preg_split( '/\s+/', trim( (string) $form['cssClass'] ) );
+	}
+
+	// `hide-query-parameter` always wins: turns the ?gf_page_{id} behavior off, even on
+	// screen collection pages and `full-pager-links` forms.
+	if ( in_array( 'hide-query-parameter', $classes, true ) ) {
+		return true;
+	}
+
+	// `use-query-parameter` (or legacy `keep-query-parameter`) is the opt-in class for any form
+	// that should use the ?gf_page_{id} URL behavior without any other side effects.
+	if ( array_intersect( $classes, array( 'use-query-parameter', 'keep-query-parameter', 'full-pager-links' ) ) ) {
+		return $disabled;
+	}
+
 	if ( is_singular( 'screen-collection' ) ) {
 		return $disabled;
 	}
-	if ( ! empty( $form['cssClass'] ) ) {
-		$classes = preg_split( '/\s+/', trim( (string) $form['cssClass'] ) );
-		// `keep-query-parameter` is the opt-in class for any form (e.g. a tool built as a Form) that
-		// should keep the ?gf_page_{id} URL behavior without any other side effects.
-		if ( array_intersect( $classes, array( 'keep-query-parameter', 'full-pager-links' ) ) ) {
-			return $disabled;
-		}
-	}
+
 	return true;
 }, 10, 2 );
 
