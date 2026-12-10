@@ -2,8 +2,14 @@
 /**
  * Tool for admins to auto fill out forms for results
  */
-add_filter( 'gform_pre_render', 'mha_admin_populate_screen_tester' );
-function mha_admin_populate_screen_tester( $form ) {
+add_filter( 'gform_pre_render', 'mha_admin_populate_screen_tester', 10, 4 );
+function mha_admin_populate_screen_tester( $form, $ajax = null, $field_values = null, $context = 'form_display' ) {
+
+    // GF 2.9+ also runs this filter with the 'form_config' context (to build JS config),
+    // which would echo the bubble a second time. Only output when actually displaying the form.
+    if ( $context !== 'form_display' ) {
+        return $form;
+    }
     
     if ( current_user_can( 'administrator' ) || current_user_can( 'editor' )  ):
     if ( strpos(strtolower($form['title']), 'test') !== false || strpos(strtolower($form['title']), 'quiz') !== false ):
