@@ -14,7 +14,7 @@ function mhacallrailctaCodesExportScripts($hook) {
         return;
     }
     
-    if(current_user_can('edit_posts')){
+    if(current_user_can('mha_data_exports')){
         wp_enqueue_script( 'process_mhacallrailctaExport', plugin_dir_url(__DIR__) . 'js/callrail_export.js', array('jquery'), time(), true );
         wp_localize_script('process_mhacallrailctaExport', 'do_mhacallrailctaExport', array( 'ajaxurl' => admin_url( 'admin-ajax.php' ) ) );
     }
@@ -126,8 +126,9 @@ function mha_export_callrailcta(){
 
         if(!$args['filename']){
             $form_slug = 'callrail_ad_log';
-            $args['filename'] = $args['filename'] ? $args['filename'] : $form_slug.'-'.$args['export_start_date'].'_'.$args['export_end_date'].'-'.date('U').'.csv';
+            $args['filename'] = $args['filename'] ? $args['filename'] : mha_exports_new_filename( $form_slug, $args['export_start_date'].'_'.$args['export_end_date'] );
         }
+        $args['filename'] = mha_exports_require_filename( $args['filename'] );
         $writer_type = $args['filename'] ? 'a+' : 'w+';
                 
         if($args['page'] >= $args['max']){

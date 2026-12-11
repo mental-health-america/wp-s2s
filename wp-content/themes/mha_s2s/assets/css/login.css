@@ -1,0 +1,53 @@
+body.login,
+.login form,
+.login label,
+.login input,
+.login #nav,
+.login #backtoblog,
+.login .message,
+.login #login_error {
+    font-family: 'Noto Sans', Arial, Helvetica, sans-serif;
+}
+
+.login.wp-core-ui .button {
+    font-family: 'Montserrat', Arial, Helvetica, sans-serif;
+    font-weight: 600;
+}
+
+.login form {
+    background-color: #fff;
+    border: 0;
+    border-radius: 0px 30px 30px 30px;
+    box-shadow: none;
+}
+
+.login h1 a {
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+    width: 100%;
+    max-width: 280px;
+    height: 90px;
+}
+
+.login.wp-core-ui .button,
+.login.wp-core-ui .button-primary,
+.login.wp-core-ui .button-secondary,
+.login.wp-core-ui select {
+    border-radius: 100px !important;
+
+}
+.login.wp-core-ui .button-primary {
+    border-radius: 100px !important;
+    background-color: #055596;
+    color: #fff;
+}
+.login.wp-core-ui input[type="text"]:focus,
+.login.wp-core-ui input[type="password"]:focus {
+    box-shadow: 0 0 0 2px #055596 !important;
+    border-color: #055596 !important;
+}
+
+.login .dashicons {
+    color: #055596 !important;
+}

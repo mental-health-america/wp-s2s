@@ -87,7 +87,7 @@ function mhaUpdateResults(){
 add_action( 'wp_ajax_mha_result_updater_looper', 'mha_result_updater_looper' );
 function mha_result_updater_looper(){
 
-    mha_exports_verify_ajax_request( 'mhaupdateresults' );
+    mha_exports_verify_ajax_request( 'mhaupdateresults', 'manage_options' );
 
     // Init
     $result = array();

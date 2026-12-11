@@ -13,10 +13,46 @@
   * Approved partner list
   */
 function mha_approved_partners() {
+
+	// Looked up once per request; this runs several times per page load.
+	static $partners = null;
+	if ( null !== $partners ) {
+		return $partners;
+	}
+
+	// Always approved, regardless of the partner post type.
 	$partners = array(
 		'own',
-		//'easterseals'
+		//'easterseals',
 	);
+
+	// Every published Partner whose "Partner Code" (partner_information > partner_code) is filled in.
+	// Drafts, pending, private and trashed partners are not approved.
+	$partner_ids = get_posts( array(
+		'post_type'              => 'partners',
+		'post_status'            => 'publish',
+		'posts_per_page'         => -1,
+		'fields'                 => 'ids',
+		'no_found_rows'          => true,
+		'update_post_term_cache' => false,
+	) );
+	$today = gmdate( 'Ymd' );
+	foreach ( $partner_ids as $partner_id ) {
+		// Same expiry rule the iframe CSP header uses (mha_iframe_control): a partner whose iframe
+		// end date has passed is no longer approved. Blank means no expiry.
+		$iframe_end = (string) get_post_meta( $partner_id, 'partner_information_end_date_iframe', true );
+		if ( '' !== $iframe_end && $iframe_end <= $today ) {
+			continue;
+		}
+
+		// ACF stores a group sub-field as {group}_{field}.
+		$code = trim( sanitize_text_field( (string) get_post_meta( $partner_id, 'partner_information_partner_code', true ) ) );
+		if ( '' !== $code ) {
+			$partners[] = $code;
+		}
+	}
+
+	$partners = array_values( array_unique( $partners ) );
 	return $partners;
 }
 
@@ -31,8 +67,17 @@ function mha_is_unapproved_iframe_embed() {
 		return false;
 	}
 
-	$partner = get_query_var( 'partner' );
-	return ! in_array( $partner, mha_approved_partners() );
+	// The partner's code can arrive as ?partner= (layout override) or ?ref= (the Partner Code used for
+	// banners/footers), so either one may identify an approved partner.
+	$approved = mha_approved_partners();
+	foreach ( array( 'partner', 'ref' ) as $param ) {
+		$code = get_query_var( $param );
+		if ( is_string( $code ) && '' !== $code && in_array( $code, $approved, true ) ) {
+			return false;
+		}
+	}
+
+	return true;
 }
 
 /**
@@ -108,7 +153,8 @@ add_editor_style(
 	array( 
 		'assets/css/editor.css', // Site specific styles		
 		'https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,600;1,700&display=swap',
-		'https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap'
+		'https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap',
+		'https://fonts.googleapis.com/css2?family=Noto+Serif:wght@500&display=swap'
 	) 
 );
 
@@ -129,7 +175,7 @@ function mha_s2s_scripts() {
 	// Load our main styles
 	wp_enqueue_style( 'mha_s2s-style', get_stylesheet_uri() );
     wp_enqueue_style( 'mha_s2s-bootstrap-grid-css', get_template_directory_uri() . '/assets/bootstrap/css/bootstrap-grid.min.css', array(), '4.3.1.20220722' ); // Bootstrap grid only
-	wp_enqueue_style( 'mha_s2s-main-style', get_template_directory_uri() . '/assets/css/main.css', array(), 'v20261005' );
+	wp_enqueue_style( 'mha_s2s-main-style', get_template_directory_uri() . '/assets/css/main.css', array(), 'v261209' );
 	//wp_enqueue_style( 'mha_s2s-main-style', get_template_directory_uri() . '/assets/css/main.css', array(), time() );
     
 	// Add print CSS.
@@ -991,6 +1037,47 @@ function mha_early_submit_beside_next( $button, $form ) {
 }
 
 /**
+ * Gravity Forms 3.2.1+ keeps the current page of a multi-page form in the URL (?gf_page_{form id}=2) and
+ * opens that page when the URL is loaded. For a single Screen that breaks the Back button: coming back
+ * from the results page lands on page 2 with page 1 unanswered, and the form can then be submitted with
+ * page 1 never validated (blank answers saved as 0). This filter turns the feature off, both the URL
+ * updates and reading the argument on load, for everything except Screen Collection forms, which keep
+ * the default behavior. Collection forms are the ones on a screen-collection page or using the
+ * `full-pager-links` form class (the class also covers AJAX re-renders where is_singular() is false).
+ * Any other form can opt in by adding the `use-query-parameter` CSS class in Form Settings
+ * (`keep-query-parameter` still works). Add `hide-query-parameter` to force it off, which overrides
+ * everything else, including collection pages and `full-pager-links`.
+ *
+ * @param bool  $disabled Whether the page query argument is disabled.
+ * @param array $form     The current form.
+ * @return bool
+ */
+add_filter( 'gform_disable_page_query_arg', function ( $disabled, $form ) {
+	$classes = array();
+	if ( ! empty( $form['cssClass'] ) ) {
+		$classes = preg_split( '/\s+/', trim( (string) $form['cssClass'] ) );
+	}
+
+	// `hide-query-parameter` always wins: turns the ?gf_page_{id} behavior off, even on
+	// screen collection pages and `full-pager-links` forms.
+	if ( in_array( 'hide-query-parameter', $classes, true ) ) {
+		return true;
+	}
+
+	// `use-query-parameter` (or legacy `keep-query-parameter`) is the opt-in class for any form
+	// that should use the ?gf_page_{id} URL behavior without any other side effects.
+	if ( array_intersect( $classes, array( 'use-query-parameter', 'keep-query-parameter', 'full-pager-links' ) ) ) {
+		return $disabled;
+	}
+
+	if ( is_singular( 'screen-collection' ) ) {
+		return $disabled;
+	}
+
+	return true;
+}, 10, 2 );
+
+/**
  * Gravity Forms <form> tag overrides
  */
 add_filter( 'gform_form_tag', function ( $form_tag, $form ) {
@@ -1335,7 +1422,7 @@ add_action( 'pre_get_posts', 'archive_meta_query', 1 );
  */
 add_action('after_setup_theme', 'remove_admin_bar');
 function remove_admin_bar() {
-	if (!current_user_can('edit_posts') && !is_admin()) {
+	if (!current_user_can('edit_posts') && !current_user_can('mha_data_exports') && !is_admin()) {
 		show_admin_bar(false);
 	}
 }
@@ -1865,3 +1952,46 @@ function mha_partner_banner($referer = null) {
 
 }
 
+
+/**
+ * Custom Login Page Styles
+ */
+function mha_login_styles() {
+    // MHA fonts (same as front end: Montserrat, Noto Sans, Noto Serif)
+    wp_enqueue_style(
+        'mha-login-fonts',
+        'https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,600;1,700&family=Noto+Sans:ital,wght@0,400;0,700;1,400;1,700&family=Noto+Serif:wght@500&display=swap',
+        [],
+        null
+    );
+
+    wp_enqueue_style(
+        'mha-login',
+        get_stylesheet_directory_uri() . '/assets/css/login.css',
+        [ 'mha-login-fonts' ],
+        filemtime( get_stylesheet_directory() . '/assets/css/login.css' )
+    );
+}
+add_action( 'login_enqueue_scripts', 'mha_login_styles' );
+
+// Custom Logo
+function mha_login_logo() {
+    $logo = get_field( 'header_logo', 'options' );
+    $url  = $logo ? $logo['url'] : get_template_directory_uri() . '/assets/images/mha-logo-color.png';
+    ?>
+    <style>
+        .login h1 a {
+            background-image: url('<?php echo esc_url( $url ); ?>') !important;
+            background-size: contain;
+            background-position: center;
+            background-repeat: no-repeat;
+            width: 100%;
+            max-width: 280px;
+            height: 90px;
+        }
+    </style>
+    <?php
+}
+add_action( 'login_enqueue_scripts', 'mha_login_logo' );
+add_filter( 'login_headerurl', fn() => home_url() );
+add_filter( 'login_headertext', fn() => get_bloginfo( 'name' ) );

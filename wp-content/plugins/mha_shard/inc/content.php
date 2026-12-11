@@ -910,7 +910,7 @@ function get_articles_faceted( $options ){
 			echo sprintf( __( 'Our database does not currently include any resources near %s. To find local resources, please use the <a href="https://findtreatment.gov/" target="_blank" rel="noopener noreferrer">SAMHSA Treatment Locator</a>. To see nationwide resources, <a href="https://screening.mhanational.org/get-help/" target="_self">click here</a>.' ), $geo_span );
 			echo '</strong></div></div>';
 		} else {
-			if($options['type'] == 'provider'){
+			if($options['type'] == 'provider' && $geo_search_display !== ''){
 				echo '<div id="resource-error" class="resource-error-message bubble round thin raspberry" style="width: 100%;"><div class="inner text-center"><strong>';
 				echo sprintf( __( 'Our database does not currently include any resources near %s. To find local resources, please use the <a href="https://findtreatment.gov/" target="_blank" rel="noopener noreferrer">SAMHSA Treatment Locator</a>. To see nationwide resources, <a href="https://screening.mhanational.org/get-help/" target="_self">click here</a>.' ), $geo_span );
 				echo '</strong></div></div>';
@@ -1030,78 +1030,98 @@ add_action("wp_ajax_getArticlesAjax", "getArticlesAjax");
 
 
 /**
+ * Key for server-side Google Geocoding calls.
+ * The browser key (GOOGLE_API_KEY) is referrer-restricted and Google refuses it for server requests,
+ * so use GOOGLE_GEOCODING_KEY (IP-restricted) when it is defined.
+ */
+function mha_geocoding_key() {
+	return defined( 'GOOGLE_GEOCODING_KEY' ) && GOOGLE_GEOCODING_KEY ? GOOGLE_GEOCODING_KEY : GOOGLE_API_KEY;
+}
+
+/**
  * Get Geography Search
  */
 function get_geo( $zip = null ){
 
 	// For Ajax use
-	if($_POST['data']){
-		// General variables
-		$result = array();
-		$options = [];
-
+	if( isset( $_POST['data'] ) && is_string( $_POST['data'] ) ){
 		// Make serialized data readable
 		parse_str($_POST['data'], $data);
-		$zip = $data['zip'];
+		$zip = isset( $data['zip'] ) ? $data['zip'] : null;
 	}
 
-	global $wpdb;
-	$zip_check = $wpdb->get_results(
-		$wpdb->prepare(
-			"SELECT * FROM zips
-			WHERE zip = %d LIMIT 1",
-			$zip
-		)
-	);
+	// A US ZIP code (ZIP+4 is trimmed to the first five digits). Anything else is not looked up,
+	// which also keeps arbitrary text from being sent on to the paid geocoding service.
+	$zip = is_scalar( $zip ) ? trim( (string) $zip ) : '';
+	if ( preg_match( '/^(\d{5})(?:-\d{4})?$/', $zip, $zip_match ) ) {
+		$zip = $zip_match[1];
+	} else {
+		$zip = '';
+	}
 
 	$geo = [];
 
-	if ( count($zip_check) > 0 ){
+	if ( $zip !== '' ) {
 
-		// Already have the lat/long, just spit those back out
-		$geo['lat'] = $zip_check[0]->lat;
-		$geo['lng'] = $zip_check[0]->lng;
-		$geo['state'] = $zip_check[0]->state;
+		global $wpdb;
+		$zip_check = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM zips
+				WHERE zip = %d LIMIT 1",
+				$zip
+			)
+		);
 
-	} else {
+		if ( count($zip_check) > 0 ){
 
-		// Get lat/long from Google
-		$address_url = urlencode( $zip );		
-		$handle = curl_init(); 
-		$url = "https://maps.googleapis.com/maps/api/geocode/json?address=$address_url&key=".GOOGLE_API_KEY;
-		curl_setopt($handle, CURLOPT_URL, $url);
-		curl_setopt($handle, CURLOPT_RETURNTRANSFER, true);
-		$output = json_decode(curl_exec($handle), true);
-		curl_close($handle);
+			// Already have the lat/long, just spit those back out
+			$geo['lat'] = $zip_check[0]->lat;
+			$geo['lng'] = $zip_check[0]->lng;
+			$geo['state'] = $zip_check[0]->state;
 
-		if(count($output['results']) > 0){
-			$geo = [];
+		} elseif ( ! function_exists( 'mha_rate_limit_allow' ) || mha_rate_limit_allow( 'get_geo_lookup', mha_get_remote_ip(), 20, HOUR_IN_SECONDS ) ) {
 
-			// Get lat/long
-			$geo['lat'] = $output['results'][0]['geometry']['location']['lat'];
-			$geo['lng'] = $output['results'][0]['geometry']['location']['lng'];
+			// Not stored yet: ask Google. Each of these calls is billed, so they are limited per visitor.
+			$url = add_query_arg(
+				array(
+					'address' => $zip,
+					'key'     => mha_geocoding_key(),
+				),
+				'https://maps.googleapis.com/maps/api/geocode/json'
+			);
+			$response = wp_remote_get( $url, array( 'timeout' => 8 ) );
+			$output   = is_wp_error( $response ) ? null : json_decode( wp_remote_retrieve_body( $response ), true );
 
-			// Get State
-			$geo['state'] = '';
-			for ($i = 0; $i < count($output['results'][0]['address_components']); $i++) {
-				$state_check = array($output['results'][0]['address_components'][$i]['types'][0]);
-				if(in_array("administrative_area_level_1", $state_check)) {
-					$geo['state'] = $output['results'][0]['address_components'][$i]['long_name'];
+			if( is_array( $output ) && ! empty( $output['results'][0] ) ){
+
+				// Get lat/long
+				$geo['lat'] = $output['results'][0]['geometry']['location']['lat'];
+				$geo['lng'] = $output['results'][0]['geometry']['location']['lng'];
+
+				// Get State
+				$geo['state'] = '';
+				$components = isset( $output['results'][0]['address_components'] ) ? $output['results'][0]['address_components'] : array();
+				for ($i = 0; $i < count($components); $i++) {
+					$state_check = array( isset( $components[$i]['types'][0] ) ? $components[$i]['types'][0] : '' );
+					if(in_array("administrative_area_level_1", $state_check)) {
+						$geo['state'] = $components[$i]['long_name'];
+					}
 				}
+
+				$insert_zips = $wpdb->insert("zips", array(
+						'zip' => $zip,
+						'lat' => $geo['lat'],
+						'lng' => $geo['lng'],
+						'state' => $geo['state']
+					), array(
+						'%d',
+						'%f',
+						'%f',
+						'%s'
+					)
+				);
 			}
 
-			$insert_zips = $wpdb->insert("zips", array(
-					'zip' => $zip,
-					'lat' => $geo['lat'],
-					'lng' => $geo['lng'],
-					'state' => $geo['state']
-				), array(
-					'%d',
-					'%f',
-					'%f',
-					'%s'
-				)
-			);
 		}
 
 	}
@@ -1120,58 +1140,106 @@ add_action("wp_ajax_get_geo", "get_geo");
 add_action('acf/save_post', 'update_article', 20);
 function update_article( $post_id ){
 
-    // Only if lat/lng is blank
-    if( !isset($_POST['acf']['field_5fd3efa5c74a5']) || !isset($_POST['acf']['field_5fd3efaac74a6']) ) {
+	// Only real posts (skip options pages, user/term screens, etc.)
+	if ( ! is_numeric( $post_id ) || ! get_post( (int) $post_id ) ) {
+		return;
+	}
 
-		// get the number of rows in the repeater
-		$count = intval(get_post_meta($post_id, 'location', true));
+	// Only if lat/lng is blank
+	if ( isset( $_POST['acf']['field_5fd3efa5c74a5'] ) && isset( $_POST['acf']['field_5fd3efaac74a6'] ) ) {
+		return;
+	}
 
-		// loop through the rows
-		for ($i=0; $i<$count; $i++) {
+	// get the number of rows in the repeater
+	$count = intval( get_post_meta( $post_id, 'location', true ) );
 
-			// Prep address
-			if(!get_post_meta($post_id, 'location_'.$i.'_latitude', true) || !get_post_meta($post_id, 'location_'.$i.'_longitude', true)){
+	$failures = array();
 
-				$check_address = get_post_meta($post_id, 'location_'.$i.'_address', true);
+	// loop through the rows
+	for ( $i = 0; $i < $count; $i++ ) {
 
-				// Connect to Google
-				$address_url = urlencode( $check_address );		
-				$handle = curl_init(); 
-				$url = "https://maps.googleapis.com/maps/api/geocode/json?address=$address_url&key=".GOOGLE_API_KEY;
-				curl_setopt($handle, CURLOPT_URL, $url);
-				curl_setopt($handle, CURLOPT_RETURNTRANSFER, true);
-				$output = json_decode(curl_exec($handle), true);
-				curl_close($handle);
-
-				// Get the city/state for display purposes				
-				$city = '';
-				$state = '';
-				foreach($output['results'][0]['address_components'] as $ac){
-					if($ac['types'][0] == 'locality'){
-						$city = $ac['long_name'];
-					}
-					if($ac['types'][0] == 'administrative_area_level_1'){
-						$state = $ac['long_name'];
-					}
-				}
-								
-				// Update values
-				update_post_meta($post_id, 'location_'.$i.'_latitude', sanitize_text_field($output['results'][0]['geometry']['location']['lat']));
-				update_post_meta($post_id, 'location_'.$i.'_longitude', sanitize_text_field($output['results'][0]['geometry']['location']['lng']));
-				if($city != '' && !isset($_POST['acf']['field_5feca600b09ad']) ){
-					update_post_meta($post_id, 'location_'.$i.'_city', sanitize_text_field($city));
-				}
-				if($state != '' && !isset($_POST['acf']['field_5feca604b09ae']) ){
-					update_post_meta($post_id, 'location_'.$i.'_state', sanitize_text_field($state));
-				}
-
-			}
-
+		// Skip rows that already have coordinates
+		if ( get_post_meta( $post_id, 'location_'.$i.'_latitude', true ) && get_post_meta( $post_id, 'location_'.$i.'_longitude', true ) ) {
+			continue;
 		}
-		
-    }
+
+		$check_address = trim( (string) get_post_meta( $post_id, 'location_'.$i.'_address', true ) );
+		if ( $check_address === '' ) {
+			continue;
+		}
+
+		// Connect to Google
+		$url = add_query_arg(
+			array(
+				'address' => $check_address,
+				'key'     => mha_geocoding_key(),
+			),
+			'https://maps.googleapis.com/maps/api/geocode/json'
+		);
+		$response = wp_remote_get( $url, array( 'timeout' => 10 ) );
+
+		if ( is_wp_error( $response ) ) {
+			$status = 'HTTP_ERROR';
+			$detail = $response->get_error_message();
+			$output = null;
+		} else {
+			$output = json_decode( wp_remote_retrieve_body( $response ), true );
+			$status = is_array( $output ) && isset( $output['status'] ) ? $output['status'] : 'INVALID_RESPONSE';
+			$detail = is_array( $output ) && isset( $output['error_message'] ) ? $output['error_message'] : '';
+		}
+
+		// Don't write blanks if Google refused or found nothing
+		if ( $status !== 'OK' || empty( $output['results'][0]['geometry']['location'] ) ) {
+			error_log( sprintf( 'MHA geocode failed for post %d, location row %d: %s %s', $post_id, $i + 1, $status, $detail ) );
+			$failures[] = sprintf( 'Location %d (%s)', $i + 1, $status );
+			continue;
+		}
+
+		$result = $output['results'][0];
+
+		// Get the city/state for display purposes
+		$city  = '';
+		$state = '';
+		if ( ! empty( $result['address_components'] ) && is_array( $result['address_components'] ) ) {
+			foreach ( $result['address_components'] as $ac ) {
+				$type = isset( $ac['types'][0] ) ? $ac['types'][0] : '';
+				if ( $type === 'locality' ) {
+					$city = $ac['long_name'];
+				}
+				if ( $type === 'administrative_area_level_1' ) {
+					$state = $ac['long_name'];
+				}
+			}
+		}
+
+		// Update values
+		update_post_meta( $post_id, 'location_'.$i.'_latitude', sanitize_text_field( $result['geometry']['location']['lat'] ) );
+		update_post_meta( $post_id, 'location_'.$i.'_longitude', sanitize_text_field( $result['geometry']['location']['lng'] ) );
+		if ( $city != '' && ! isset( $_POST['acf']['field_5feca600b09ad'] ) ) {
+			update_post_meta( $post_id, 'location_'.$i.'_city', sanitize_text_field( $city ) );
+		}
+		if ( $state != '' && ! isset( $_POST['acf']['field_5feca604b09ae'] ) ) {
+			update_post_meta( $post_id, 'location_'.$i.'_state', sanitize_text_field( $state ) );
+		}
+	}
+
+	// Let the editor know on the next admin page load
+	if ( $failures && is_admin() ) {
+		set_transient( 'mha_geocode_failed_' . get_current_user_id(), $failures, 60 );
+	}
 
 }
+
+add_action( 'admin_notices', function () {
+	$key      = 'mha_geocode_failed_' . get_current_user_id();
+	$failures = get_transient( $key );
+	if ( $failures ) {
+		delete_transient( $key );
+		echo '<div class="notice notice-warning is-dismissible"><p><strong>Address lookup failed:</strong> latitude/longitude could not be filled in for '
+			. esc_html( implode( ', ', $failures ) )
+			. '. Check the address, or see the PHP error log for the Google response.</p></div>';
+	}
+} );
 
 function attach_remote_image_to_post($image_url, $parent_id, $alt = ''){
 

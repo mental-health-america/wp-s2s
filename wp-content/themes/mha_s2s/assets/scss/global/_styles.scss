@@ -1121,16 +1121,34 @@ sub { bottom: -0.25em; }
 
 blockquote { 
     display: block;
-    width: 80%;
-    margin: 0 auto 2em auto; 
+    position: relative;
+    width: unset;
+    margin: 1.5rem auto 2em auto; 
     @extend .round-br;
     background: $grayLight;
     color: $blueDark;
-    padding: 50px; 
+    padding: 1.8rem 3rem 2rem 4.5rem;
     border: 0;
     font-style: normal;
-    @include noto(500);
+    @include noto(400);
     border: 0;
+    max-width: 480px;
+    min-width: 80%;
+    margin-top: 1.5rem;
+
+    &:before {    
+        content: "\201C";       
+        @include noto-serif(500);
+        position: absolute;
+        left: 1.25rem;
+        top: .725rem;    
+        font-size: 6rem;
+        line-height: 1;
+        font-style: normal;
+        color: #c5d6e1;
+        opacity: 1;
+        pointer-events: none;
+    }
 
     p:last-child {
         margin: 0;
@@ -1145,8 +1163,19 @@ blockquote {
         line-height: 1.4em;
         @include montserrat(600);
     }
-}
 
+    footer {
+        font-style: italic;
+        font-weight: 700;
+        text-transform: uppercase;
+        margin-top: -0.6rem;
+        margin-right: -1rem;
+        &:before {
+            content: "- ";
+        }
+    }
+
+}
 
 /* Tables */
 

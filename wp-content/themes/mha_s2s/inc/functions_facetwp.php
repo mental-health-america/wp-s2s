@@ -357,6 +357,45 @@ add_action( 'wp_head', function() {
 }, 100 );
 
 
+/**
+ * Is a keyword search (FacetWP "search" facet) active on this request?
+ * Keyword searches should be able to find local-only providers, even without a ZIP code.
+ */
+function mha_keyword_search_active() {
+	// Direct page load: ?_search=term
+	if ( isset( $_GET['_search'] ) && is_string( $_GET['_search'] ) && trim( $_GET['_search'] ) !== '' ) {
+		return true;
+	}
+
+	// FacetWP AJAX refresh: data[facets][search]
+	if ( isset( $_POST['data'] ) && is_string( $_POST['data'] ) ) {
+		parse_str( $_POST['data'], $post_data );
+		if ( ! empty( $post_data['search'] ) ) {
+			$term = is_array( $post_data['search'] ) ? implode( '', array_map( 'strval', array_filter( $post_data['search'], 'is_scalar' ) ) ) : (string) $post_data['search'];
+			if ( trim( $term ) !== '' ) {
+				return true;
+			}
+		}
+	}
+
+	// FacetWP URL vars
+	if ( class_exists( 'FWP' ) ) {
+		try {
+			$fwp = FWP();
+			if ( $fwp && isset( $fwp->helper ) && method_exists( $fwp->helper, 'get_url_vars' ) ) {
+				$url_vars = $fwp->helper->get_url_vars();
+				if ( ! empty( $url_vars['search'] ) ) {
+					return true;
+				}
+			}
+		} catch ( Exception $e ) {
+			// Silently fail
+		}
+	}
+
+	return false;
+}
+
 // Exclude local-only providers when location_search is not active
 // Using facetwp_query_args filter as recommended by FacetWP documentation
 add_filter( 'facetwp_query_args', function( $query_args, $class ) {
@@ -431,6 +470,11 @@ add_filter( 'facetwp_query_args', function( $query_args, $class ) {
 	// If location_search is active, don't add any filters - let FacetWP handle proximity search
 	// This includes ALL posts (both national and local) so proximity filtering can work
 	if ( $location_search_active ) {
+		return $query_args;
+	}
+
+	// A keyword search should also find local-only providers, even with no ZIP code
+	if ( mha_keyword_search_active() ) {
 		return $query_args;
 	}
 	
@@ -607,6 +651,11 @@ add_filter( 'posts_where', function( $where, $query ) {
 	}
 	
 	if ( $location_search_active ) {
+		return $where;
+	}
+
+	// A keyword search should also find local-only providers, even with no ZIP code
+	if ( mha_keyword_search_active() ) {
 		return $where;
 	}
 	
@@ -847,7 +896,7 @@ add_filter( 'facetwp_index_row', function( $params, $class ) {
     // CRITICAL: Return false to prevent FacetWP from storing default/hashed values
     // This must be returned AFTER we've done our custom indexing
     return false;
-}, 1, 2 ); // Priority 1 - run FIRST, before all other filters
+}, 99, 2 ); // Run LAST so FacetWP's own priority-1 callbacks (proximity/map index_latlng) still get a valid $params array; we then return false
 
 /**
  * Manually index all provider posts with locations

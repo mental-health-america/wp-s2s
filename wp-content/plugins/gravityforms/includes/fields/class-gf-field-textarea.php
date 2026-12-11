@@ -9,6 +9,15 @@ class GF_Field_Textarea extends GF_Field {
 
 	public $type = 'textarea';
 
+	/**
+	 * Whether the field can be used in a repeater.
+	 *
+	 * @since 3.2.0
+	 *
+	 * @var bool
+	 */
+	public $repeatable = true;
+
 	public function get_form_editor_field_title() {
 		return esc_attr__( 'Paragraph Text', 'gravityforms' );
 	}
@@ -55,6 +64,7 @@ class GF_Field_Textarea extends GF_Field {
 			'description_setting',
 			'css_class_setting',
 			'rich_text_editor_setting',
+			'no_urls_setting',
 		);
 	}
 
@@ -378,8 +388,7 @@ class GF_Field_Textarea extends GF_Field {
 				$return = nl2br( $value );
 
 			} else {
-				// The value contains HTML but the value was sanitized before saving.
-				$return = wpautop( $value );
+				$return = wpautop( wp_kses( $value, $this->get_entry_allowed_html() ) );
 			}
 		} else {
 			$return = $value;
@@ -393,7 +402,9 @@ class GF_Field_Textarea extends GF_Field {
 	 *
 	 * Return a value that is safe for the context specified by $format.
 	 *
-	 * @since  Unknown
+	 * @since Unknown
+	 * @since 3.2.3 Apply URL encoding after HTML formatting is rebuilt from the raw field value.
+	 *
 	 * @access public
 	 *
 	 * @param string|array $value      The field value. Depending on the location the merge tag is being used the following functions may have already been applied to the value: esc_html, nl2br, and urlencode.
@@ -421,8 +432,10 @@ class GF_Field_Textarea extends GF_Field {
 				// Run nl2br() to preserve line breaks when auto-formatting is disabled on notifications/confirmations.
 				$return = nl2br( $return );
 			} else {
-				// The value contains HTML but the value was sanitized before saving.
-				$return = wpautop( $raw_value );
+				$return = wpautop( wp_kses( $raw_value, $this->get_entry_allowed_html( $allowable_tags ) ) );
+			}
+			if ( $url_encode ) {
+				$return = urlencode( $return );
 			}
 		} else {
 			$return = $value;

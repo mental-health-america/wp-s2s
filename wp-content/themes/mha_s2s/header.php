@@ -72,7 +72,7 @@
 	?>
 		window.dataLayer.push({
 			'event': 'diy_view',
-			'diy_title': '<?php echo get_the_title(); ?>'
+			'diy_title': '<?php echo esc_js( wp_strip_all_tags( get_the_title() ) ); ?>'
 		});
 	<?php
 	endif;
@@ -82,7 +82,7 @@
 	?>
 		window.dataLayer.push({
 			'event': 'ai_view',
-			'page_title': '<?php echo get_the_title(); ?>'
+			'page_title': '<?php echo esc_js( wp_strip_all_tags( get_the_title() ) ); ?>'
 		});
 	<?php
 	endif;
@@ -90,14 +90,11 @@
 
 	<?php if(basename(get_page_template()) == 'page-screen-results.php'): ?>
 		window.dataLayer.push({
-			'sid': '<?php echo get_query_var('sid'); ?>',
+			'sid': '<?php echo esc_js( sanitize_text_field( (string) get_query_var( 'sid' ) ) ); ?>',
 			'event': 'completed_screen',
 		});
 	<?php endif; ?>
 </script>
-
-<!-- Google Optimize -->
-<!-- <script src="https://www.googleoptimize.com/optimize.js?id=OPT-PNLZZ5R"></script> -->
 
 <!-- Google Tag Manager -->
 <script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
@@ -109,7 +106,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 
 <link rel="preconnect" href="https://fonts.gstatic.com">
 <link rel="dns-prefetch" href="//fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,600;1,700&family=Noto+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,600;1,700&family=Noto+Sans:ital,wght@0,400;0,700;1,400;1,700&family=Noto+Serif:wght@500&display=swap" rel="stylesheet">
 
 <?php wp_head(); ?>
 </head>
