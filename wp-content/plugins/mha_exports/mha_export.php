@@ -36,6 +36,29 @@ function mha_exports_register_role() {
 add_action( 'init', 'mha_exports_register_role' );
 
 /**
+ * Users screen: list the Data Exporter filter link right after Administrator.
+ * Roles are listed in the order they were created, so this only reorders the links.
+ */
+add_filter( 'views_users', function ( $views ) {
+	if ( ! isset( $views['data_exporter'], $views['administrator'] ) ) {
+		return $views;
+	}
+
+	$exporter = $views['data_exporter'];
+	unset( $views['data_exporter'] );
+
+	$ordered = array();
+	foreach ( $views as $key => $link ) {
+		$ordered[ $key ] = $link;
+		if ( 'administrator' === $key ) {
+			$ordered['data_exporter'] = $exporter;
+		}
+	}
+
+	return $ordered;
+} );
+
+/**
  * Hide the custom dashboard widgets from the Data Exporter role.
  * Runs late so the widgets are already registered.
  */
@@ -285,25 +308,12 @@ function mha_exports_cleanup_tmp( $max_age = MHA_EXPORTS_TMP_MAX_AGE ) {
 	return $deleted;
 }
 
-// Scheduled cleanup, so files are removed even when nobody is running an export.
-add_filter( 'cron_schedules', function ( $schedules ) {
-	$schedules['mha_exports_half_hour'] = array(
-		'interval' => 30 * MINUTE_IN_SECONDS,
-		'display'  => 'Every 30 minutes (MHA exports cleanup)',
-	);
-	return $schedules;
-} );
-
-add_action( 'mha_exports_cleanup_tmp_event', 'mha_exports_cleanup_tmp' );
-
+// The scheduled cleanup was removed. Remove the leftover cron event from the database once;
+// after it is gone this check is a cheap read and can be deleted.
 add_action( 'init', function () {
-	if ( ! wp_next_scheduled( 'mha_exports_cleanup_tmp_event' ) ) {
-		wp_schedule_event( time() + 300, 'mha_exports_half_hour', 'mha_exports_cleanup_tmp_event' );
+	if ( wp_next_scheduled( 'mha_exports_cleanup_tmp_event' ) ) {
+		wp_clear_scheduled_hook( 'mha_exports_cleanup_tmp_event' );
 	}
-} );
-
-register_deactivation_hook( __FILE__, function () {
-	wp_clear_scheduled_hook( 'mha_exports_cleanup_tmp_event' );
 } );
 
 
